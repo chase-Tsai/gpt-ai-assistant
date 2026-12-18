@@ -4,8 +4,11 @@ import config from '../config/index.js';
 import { validateLineSignature } from '../middleware/index.js';
 import storage from '../storage/index.js';
 import { fetchVersion, getVersion } from '../utils/index.js';
+import { authorize, receiveWorkbook, processWorkbook } from '../app/group-buy/endpoint.js';
 
 const app = express();
+
+app.post('/group-buy/workbook', authorize, receiveWorkbook, processWorkbook);
 
 app.use(express.json({
   verify: (req, res, buf) => {

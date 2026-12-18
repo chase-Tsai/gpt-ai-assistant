@@ -17,13 +17,15 @@ import {
 } from './handlers/index.js';
 import Context from './context.js';
 import Event from './models/event.js';
+import groupBuyHandler from './handlers/group-buy.js';
 
 /**
  * @param {Context} context
  * @returns {Promise<Context>}
  */
 const handleContext = async (context) => (
-  activateHandler(context)
+  groupBuyHandler(context)
+  || activateHandler(context)
   || commandHandler(context)
   || continueHandler(context)
   || deactivateHandler(context)
