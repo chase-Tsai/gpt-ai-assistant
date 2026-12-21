@@ -9,16 +9,20 @@ class Event {
 
   message;
 
+  timestamp;
+
   constructor({
     type,
     replyToken,
     source,
     message,
+    timestamp,
   }) {
     this.type = type;
     this.replyToken = replyToken;
     this.source = source;
     this.message = message;
+    this.timestamp = timestamp;
   }
 
   /**

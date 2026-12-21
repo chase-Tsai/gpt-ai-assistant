@@ -24,7 +24,7 @@ import groupBuyHandler from './handlers/group-buy.js';
  * @returns {Promise<Context>}
  */
 const handleContext = async (context) => (
-  groupBuyHandler(context)
+  (await groupBuyHandler(context))
   || activateHandler(context)
   || commandHandler(context)
   || continueHandler(context)
