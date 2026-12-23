@@ -21,7 +21,7 @@ test('僅向指定 Make 觸發器送出完整清單並回報處理狀態', async
     const context = { event: { isGroup: true, text: '1/3團購\n小育：司康2', timestamp: Date.parse('2026-12-21T12:00:00Z') }, groupId: 'group-a', pushText(text) { this.reply = text; } };
     await groupBuyHandler(context);
     const payload = JSON.parse(post.mock.calls[0][1].order);
-    expect(payload).toEqual({ text: context.event.text, receivedAt: '2026-12-21' });
+    expect(payload).toEqual({ text: context.event.text, receivedAt: '2026-12-21', eventTimestamp: context.event.timestamp });
     expect(post.mock.calls[0][2].headers['x-make-apikey']).toBe('test-only-key');
     expect(post.mock.calls[0][2].maxRedirects).toBe(0);
     expect(context.reply).toContain('已送出');

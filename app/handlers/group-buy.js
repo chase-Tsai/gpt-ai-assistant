@@ -27,7 +27,7 @@ export default async function groupBuyHandler(context) {
     }
     const receivedAt = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Taipei' }).format(new Date(context.event.timestamp));
     try {
-      await axios.post(webhook, { order: JSON.stringify({ text: context.event.text, receivedAt }) }, {
+      await axios.post(webhook, { order: JSON.stringify({ text: context.event.text, receivedAt, eventTimestamp: context.event.timestamp }) }, {
         timeout: 10000,
         headers: { 'x-make-apikey': apiKey },
         maxRedirects: 0,

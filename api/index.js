@@ -5,6 +5,7 @@ import { validateLineSignature } from '../middleware/index.js';
 import storage from '../storage/index.js';
 import { fetchVersion, getVersion } from '../utils/index.js';
 import { authorize, receiveWorkbook, processWorkbook } from '../app/group-buy/endpoint.js';
+import { createDriveSyncHandler } from '../app/group-buy/drive-sync.js';
 
 const app = express();
 
@@ -15,6 +16,8 @@ app.use(express.json({
     req.rawBody = buf.toString();
   },
 }));
+
+app.post('/group-buy/drive-sync-test', authorize, createDriveSyncHandler());
 
 app.get('/', (req, res) => {
   if (config.APP_URL) {

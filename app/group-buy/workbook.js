@@ -1,14 +1,20 @@
 import JSZip from 'jszip';
+import { createHash } from 'node:crypto';
 import { DOMParser, XMLSerializer } from '@xmldom/xmldom';
 
 const marker = 'LINE_GROUP_BUY_V1';
 const sheetPattern = /^\d{8}$/;
+const fingerprint = (xml) => createHash('sha256').update(xml).digest('hex');
 
 /** 更新程式建立的團購分頁，保留其他分頁。 */
 export async function updateWorkbook(buffer, data) {
   if (!data || !sheetPattern.test(data.sheetName || '') || !Array.isArray(data.orders)
       || !data.orders.length || data.orders.length > 200) throw new Error('日期或訂單資料格式錯誤');
   const date = data.sheetName;
+  const { eventTimestamp } = data;
+  if (eventTimestamp !== undefined && (!Number.isSafeInteger(eventTimestamp) || eventTimestamp <= 0)) {
+    throw new Error('訊息時間無效');
+  }
   const y = Number(date.slice(0, 4));
   const m = Number(date.slice(4, 6));
   const d = Number(date.slice(6, 8));
@@ -62,6 +68,14 @@ export async function updateWorkbook(buffer, data) {
     sheetPath = `xl/${rel.getAttribute('Target')}`;
     const oldSheet = await read(sheetPath);
     if (!oldSheet.includes(`<!-- ${marker} -->`)) throw new Error('目標日期分頁已存在且不是程式建立，停止更新');
+    // 已納入版本檢查的分頁不可透過舊流程覆寫，也不能覆蓋人工編輯。
+    const stamp = oldSheet.match(/<!-- LINE_EVENT (\d+) ([a-f0-9]{64}) -->$/);
+    if (stamp || eventTimestamp !== undefined) {
+      if (!stamp || fingerprint(oldSheet.slice(0, stamp.index)) !== stamp[2]) {
+        throw new Error('分頁已變更或缺少版本紀錄，停止更新');
+      }
+      if (!eventTimestamp || eventTimestamp <= Number(stamp[1])) throw new Error('接龍重複或已過期');
+    }
   } else {
     const usedIds = new Set(relationships.map((r) => r.getAttribute('Id')));
     let ridNumber = 1;
@@ -119,6 +133,7 @@ export async function updateWorkbook(buffer, data) {
   });
   const summaryRow = data.orders.length + 3;
   writeRow(summaryRow, [[1, '小計'], ...totals.map((v, i) => [i + 2, v]), [totalCol, grandTotal]]);
-  zip.file(sheetPath, `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><!-- ${marker} --><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData>${rows.join('')}</sheetData></worksheet>`);
+  const xml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><!-- ${marker} --><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData>${rows.join('')}</sheetData></worksheet>`;
+  zip.file(sheetPath, eventTimestamp ? xml + `<!-- LINE_EVENT ${eventTimestamp} ${fingerprint(xml)} -->` : xml);
   return zip.generateAsync({ type: 'nodebuffer', compression: 'DEFLATE' });
 }
