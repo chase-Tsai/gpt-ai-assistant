@@ -32,7 +32,7 @@ export default async function groupBuyHandler(context) {
         headers: { 'x-make-apikey': apiKey },
         maxRedirects: 0,
       });
-      context.pushText('已送出團購清單處理；請確認測試試算表的更新結果。');
+      context.pushText('已送出團購清單處理，請確認 Excel 的更新結果。');
     } catch (error) {
       context.pushText('團購清單傳送失敗或逾時，請檢查 Make 執行紀錄及試算表。');
     }

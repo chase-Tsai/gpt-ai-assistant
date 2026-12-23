@@ -5,8 +5,9 @@ import { updateWorkbook } from './workbook.js';
 
 // 僅允許測試副本；正式檔必須等衝突測試通過後另外修改設定。
 export const TEST_FILE_ID = '1QZ794QgSWmEoSwZ-ZIbFhP_Hsydp_VZR';
+export const ORIGINAL_FILE_ID = '1G1Ryx_okdAurn8ScMSYGOv1ShWM1KAjY';
 
-export function createDriveSyncHandler(deps = {}) {
+export function createDriveSyncHandler(deps = {}, production = false) {
   const refresh = deps.refresh || refreshGoogleToken;
   const createClient = deps.createClient || createDriveMcpClient;
   const update = deps.update || versionedUpdate;
@@ -14,7 +15,8 @@ export function createDriveSyncHandler(deps = {}) {
   const workbook = deps.workbook || updateWorkbook;
 
   return async (req, res) => {
-    if (process.env.GROUP_BUY_DRIVE_TEST_ENABLED !== 'true') return res.status(503).json({ error: '測試功能尚未啟用' });
+    const enabled = production ? process.env.GROUP_BUY_DRIVE_PROD_ENABLED : process.env.GROUP_BUY_DRIVE_TEST_ENABLED;
+    if (enabled !== 'true') return res.status(503).json({ error: '寫入功能尚未啟用' });
     if (typeof req.body?.order !== 'string' || req.body.order.length > 20000) return res.status(400).json({ error: '訂單資料無效' });
     let order;
     try { order = JSON.parse(req.body.order); } catch { return res.status(400).json({ error: '訂單資料無效' }); }
@@ -26,10 +28,10 @@ export function createDriveSyncHandler(deps = {}) {
     try {
       const accessToken = await refresh({ clientId: process.env.GOOGLE_OAUTH_CLIENT_ID, clientSecret: process.env.GOOGLE_OAUTH_CLIENT_SECRET, refreshToken: process.env.GOOGLE_OAUTH_REFRESH_TOKEN });
       const client = createClient({ accessToken });
-      await update(client, TEST_FILE_ID, async (bytes) => workbook(bytes, {
+      await update(client, production ? ORIGINAL_FILE_ID : TEST_FILE_ID, async (bytes) => workbook(bytes, {
         ...await price(bytes, order), eventTimestamp: order.eventTimestamp,
       }));
-      return res.status(200).json({ status: 'updated-test-copy' });
+      return res.status(200).json({ status: production ? 'updated-original' : 'updated-test-copy' });
     } catch (error) {
       // OAuth 與服務端錯誤可能包含憑證或訂單資料，不記錄原始錯誤。
       if (error instanceof VersionConflict) return res.status(409).json({ error: 'Google Drive 拒絕過期版本' });

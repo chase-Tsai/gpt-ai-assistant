@@ -18,6 +18,7 @@ app.use(express.json({
 }));
 
 app.post('/group-buy/drive-sync-test', authorize, createDriveSyncHandler());
+app.post('/group-buy/drive-sync', authorize, createDriveSyncHandler({}, true));
 
 app.get('/', (req, res) => {
   if (config.APP_URL) {

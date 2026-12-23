@@ -1,5 +1,5 @@
 import { expect, jest, test } from '@jest/globals';
-import { createDriveSyncHandler } from '../app/group-buy/drive-sync.js';
+import { createDriveSyncHandler, ORIGINAL_FILE_ID } from '../app/group-buy/drive-sync.js';
 
 function response() {
   const res = { status: jest.fn(), json: jest.fn() };
@@ -30,5 +30,29 @@ test('啟用時固定更新測試副本並處理訂單', async () => {
     expect(res.status).toHaveBeenCalledWith(200);
   } finally {
     if (old === undefined) delete process.env.GROUP_BUY_DRIVE_TEST_ENABLED; else process.env.GROUP_BUY_DRIVE_TEST_ENABLED = old;
+  }
+});
+
+test('原檔必須獨立啟用，且不接受外部指定檔案', async () => {
+  const old = process.env.GROUP_BUY_DRIVE_PROD_ENABLED;
+  const update = jest.fn(async () => ({ id: 'revision' }));
+  const handler = createDriveSyncHandler({
+    refresh: async () => 'token', createClient: () => ({}), update,
+  }, true);
+  const req = { body: { order: JSON.stringify({ text: '測試', eventTimestamp: Date.now() }), fileId: 'other' } };
+  try {
+    delete process.env.GROUP_BUY_DRIVE_PROD_ENABLED;
+    const disabled = response();
+    await handler(req, disabled);
+    expect(disabled.status).toHaveBeenCalledWith(503);
+    expect(update).not.toHaveBeenCalled();
+    process.env.GROUP_BUY_DRIVE_PROD_ENABLED = 'true';
+    const enabled = response();
+    await handler(req, enabled);
+    expect(update.mock.calls[0][1]).toBe(ORIGINAL_FILE_ID);
+    expect(enabled.json).toHaveBeenCalledWith({ status: 'updated-original' });
+  } finally {
+    if (old === undefined) delete process.env.GROUP_BUY_DRIVE_PROD_ENABLED;
+    else process.env.GROUP_BUY_DRIVE_PROD_ENABLED = old;
   }
 });
