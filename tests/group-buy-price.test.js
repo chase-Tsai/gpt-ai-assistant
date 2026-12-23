@@ -26,3 +26,27 @@ test('依價目表計價並以最新完整清單更新同一分頁', async () =>
   await expect(priceGroupBuy(buffer, { ...request, text: '1/3團購\n小育：生日蛋糕1' })).rejects.toThrow('規格不唯一');
   await expect(priceGroupBuy(buffer, { ...request, text: '1/3團購\n小育：不存在1' })).rejects.toThrow('價格不存在');
 });
+
+test('辨識商品別名及精確規格，避免同品名不同規格混用價格', async () => {
+  const book = new ExcelJS.Workbook();
+  const catalog = book.addWorksheet('價目表');
+  catalog.addRows([
+    ['麵包', '波蘿', '', 25],
+    ['麵包', '蒜香乳酪軟法', '半條', 35],
+    ['麵包', '蛋糕吐司', '', 100],
+    ['蛋糕', '古早味蛋糕', '6 吋', 55],
+    ['蛋糕', '古早味蛋糕', '8 吋', 100],
+  ]);
+  const buffer = await book.xlsx.writeBuffer();
+  const price = async (order) => priceGroupBuy(buffer, { text: '12/22團購\n測試：' + order, receivedAt: '2026-12-23' });
+  const items = (await price('菠蘿2 蒜香乳酪1、蛋糕吐司（綜合口味）1、古早味蛋糕6寸2、古早味蛋糕8吋1')).orders[0].items;
+  expect(items).toEqual([
+    { product: '波蘿', quantity: 2, price: 25 },
+    { product: '蒜香乳酪軟法', quantity: 1, price: 35 },
+    { product: '蛋糕吐司', quantity: 1, price: 100 },
+    { product: '古早味蛋糕 6 吋', quantity: 2, price: 55 },
+    { product: '古早味蛋糕 8 吋', quantity: 1, price: 100 },
+  ]);
+  await expect(price('古早味蛋糕1')).rejects.toThrow('規格不唯一');
+  await expect(price('抹茶奶凍1')).rejects.toThrow('價格不存在');
+});

@@ -2,7 +2,19 @@ import JSZip from 'jszip';
 import { DOMParser } from '@xmldom/xmldom';
 import parseGroupBuy from './parse.js';
 
-const aliases = { 司康: '司康葡萄鬆餅', 波羅: '波蘿', 無花果: '無花果乳酪' };
+const aliases = {
+  司康: '司康葡萄鬆餅',
+  波羅: '波蘿',
+  菠蘿: '波蘿',
+  無花果: '無花果乳酪',
+  蒜香乳酪: '蒜香乳酪軟法',
+  '蛋糕吐司(綜合口味)': '蛋糕吐司',
+};
+
+// 正規化空白、全形標點與常見的尺寸寫法，價目仍以 Excel 為準。
+function normalizeProduct(value) {
+  return value.normalize('NFKC').replace(/\s+/g, '').replace(/(\d+)寸/g, '$1吋');
+}
 
 /** 依工作簿價目表解析接龍，無法確定的品項一律停止。 */
 export async function priceGroupBuy(buffer, data) {
@@ -55,17 +67,24 @@ export async function priceGroupBuy(buffer, data) {
     const name = value(cells.find((cell) => /^B\d+$/.test(cell.getAttribute('r'))));
     const price = value(cells.find((cell) => /^D\d+$/.test(cell.getAttribute('r'))));
     if (typeof name !== 'string' || !name.trim() || !Number.isSafeInteger(price) || price < 0) return;
-    const key = name.trim();
+    const specification = value(cells.find((cell) => /^C\d+$/.test(cell.getAttribute('r'))));
+    const key = normalizeProduct(name.trim());
     if (!catalog.has(key)) catalog.set(key, []);
-    catalog.get(key).push(price);
+    catalog.get(key).push({ name: name.trim(), specification: typeof specification === 'string' ? specification.trim() : '', price });
   });
   const orders = parsed.orders.map((order) => ({
     name: order.name,
     items: order.items.map((item) => {
-      const product = aliases[item.product] || item.product;
-      const prices = catalog.get(product) || [];
-      if (prices.length !== 1) throw new Error(`商品「${item.product}」價格不存在或規格不唯一，請確認`);
-      return { product, quantity: item.quantity, price: prices[0] };
+      const key = normalizeProduct(item.product);
+      const lookup = aliases[key] || key;
+      const matches = catalog.get(lookup) || [...catalog.entries()].flatMap(([name, variants]) => variants.filter((variant) => (
+        variant.specification && normalizeProduct(name + variant.specification) === lookup
+      )));
+      if (matches.length !== 1) throw new Error(`商品「${item.product}」價格不存在或規格不唯一，請確認`);
+      const variant = matches[0];
+      const product = catalog.get(normalizeProduct(variant.name)).length > 1
+        ? `${variant.name} ${variant.specification}` : variant.name;
+      return { product, quantity: item.quantity, price: variant.price };
     }),
   }));
   return { sheetName: candidates[0].toISOString().slice(0, 10).replaceAll('-', ''), orders };
