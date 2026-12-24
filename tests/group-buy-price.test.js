@@ -50,4 +50,14 @@ test('辨識商品別名及精確規格，避免同品名不同規格混用價�
   ]);
   await expect(price('古早味蛋糕1')).rejects.toThrow('規格不唯一');
   await expect(price('抹茶奶凍1')).rejects.toThrow('價格不存在');
+  const continuous = (await price('古早味蛋糕6寸2蛋糕吐司（綜合口味）1菠蘿2')).orders[0].items;
+  expect(continuous).toEqual([
+    { product: '古早味蛋糕 6 吋', quantity: 2, price: 55 },
+    { product: '蛋糕吐司', quantity: 1, price: 100 },
+    { product: '波蘿', quantity: 2, price: 25 },
+  ]);
+  expect((await price('古早味蛋糕8吋12菠蘿20')).orders[0].items.map((item) => item.quantity)).toEqual([12, 20]);
+  await expect(price('古早味蛋糕2菠蘿2')).rejects.toThrow('規格不唯一');
+  await expect(price('蛋糕吐司1未知品項2')).rejects.toThrow('價格不存在');
+  await expect(price('蛋糕吐司1菠蘿1波蘿2')).rejects.toThrow('重複');
 });

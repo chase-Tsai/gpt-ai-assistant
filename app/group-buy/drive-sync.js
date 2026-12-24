@@ -1,6 +1,6 @@
 import { createDriveMcpClient, refreshGoogleToken, VersionConflict } from './drive-mcp.js';
 import { versionedUpdate } from './versioned-update.js';
-import { priceGroupBuy } from './price.js';
+import { priceGroupBuy, OrderValidationError } from './price.js';
 import { updateWorkbook } from './workbook.js';
 
 // 僅允許測試副本；正式檔必須等衝突測試通過後另外修改設定。
@@ -38,6 +38,7 @@ export function createDriveSyncHandler(deps = {}, production = false) {
     } catch (error) {
       // OAuth 與服務端錯誤可能包含憑證或訂單資料，不記錄原始錯誤。
       if (error instanceof VersionConflict) return res.status(409).json({ error: 'Google Drive 拒絕過期版本' });
+      if (error instanceof OrderValidationError) return res.status(422).json({ error: error.message.slice(0, 500) });
       return res.status(422).json({ error: '更新未確認，請檢查授權、訂單順序及試算表，請勿自動重試' });
     }
   };
