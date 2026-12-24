@@ -1,10 +1,12 @@
 import JSZip from 'jszip';
 import { createHash } from 'node:crypto';
 import { DOMParser, XMLSerializer } from '@xmldom/xmldom';
+import { mergeOrderSheet } from './merge-workbook.js';
 
 const marker = 'LINE_GROUP_BUY_V1';
 const sheetPattern = /^\d{8}$/;
 const fingerprint = (xml) => createHash('sha256').update(xml).digest('hex');
+const stateName = '_LINE_GROUP_BUY_STATE';
 
 /** 更新程式建立的團購分頁，保留其他分頁。 */
 export async function updateWorkbook(buffer, data) {
@@ -57,37 +59,27 @@ export async function updateWorkbook(buffer, data) {
   const typesPath = '[Content_Types].xml';
   const book = parse(await read(workbookPath));
   const rels = parse(await read(relsPath));
-  const sheets = Array.from(book.getElementsByTagNameNS('*', 'sheet'));
-  const relationships = Array.from(rels.getElementsByTagNameNS('*', 'Relationship'));
-  const existing = sheets.find((s) => s.getAttribute('name') === date);
-  let sheetPath;
-  if (existing) {
-    const rid = existing.getAttributeNS('http://schemas.openxmlformats.org/officeDocument/2006/relationships', 'id');
-    const rel = relationships.find((r) => r.getAttribute('Id') === rid);
+  const sheets = () => Array.from(book.getElementsByTagNameNS('*', 'sheet'));
+  const relationships = () => Array.from(rels.getElementsByTagNameNS('*', 'Relationship'));
+  const pathFor = (sheet) => {
+    const rid = sheet.getAttributeNS('http://schemas.openxmlformats.org/officeDocument/2006/relationships', 'id');
+    const rel = relationships().find((r) => r.getAttribute('Id') === rid);
     if (!rel || !/^worksheets\/sheet\d+\.xml$/.test(rel.getAttribute('Target'))) throw new Error('目標分頁路徑不支援');
-    sheetPath = `xl/${rel.getAttribute('Target')}`;
-    const oldSheet = await read(sheetPath);
-    if (!oldSheet.includes(`<!-- ${marker} -->`)) throw new Error('目標日期分頁已存在且不是程式建立，停止更新');
-    // 已納入版本檢查的分頁不可透過舊流程覆寫，也不能覆蓋人工編輯。
-    const stamp = oldSheet.match(/<!-- LINE_EVENT (\d+) ([a-f0-9]{64}) -->$/);
-    if (stamp || eventTimestamp !== undefined) {
-      if (!stamp || fingerprint(oldSheet.slice(0, stamp.index)) !== stamp[2]) {
-        throw new Error('分頁已變更或缺少版本紀錄，停止更新');
-      }
-      if (!eventTimestamp || eventTimestamp <= Number(stamp[1])) throw new Error('接龍重複或已過期');
-    }
-  } else {
-    const usedIds = new Set(relationships.map((r) => r.getAttribute('Id')));
+    return `xl/${rel.getAttribute('Target')}`;
+  };
+  const addSheet = async (name, hidden = false) => {
+    const usedIds = new Set(relationships().map((r) => r.getAttribute('Id')));
     let ridNumber = 1;
     while (usedIds.has(`rId${ridNumber}`)) ridNumber += 1;
     let sheetNumber = 1;
     while (zip.file(`xl/worksheets/sheet${sheetNumber}.xml`)) sheetNumber += 1;
-    sheetPath = `xl/worksheets/sheet${sheetNumber}.xml`;
-    const sheetId = Math.max(0, ...sheets.map((s) => Number(s.getAttribute('sheetId')) || 0)) + 1;
+    const sheetPath = `xl/worksheets/sheet${sheetNumber}.xml`;
+    const sheetId = Math.max(0, ...sheets().map((s) => Number(s.getAttribute('sheetId')) || 0)) + 1;
     const ns = 'http://schemas.openxmlformats.org/spreadsheetml/2006/main';
     const relNs = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships';
     const sheet = book.createElementNS(ns, 'sheet');
-    sheet.setAttribute('name', date); sheet.setAttribute('sheetId', String(sheetId));
+    sheet.setAttribute('name', name); sheet.setAttribute('sheetId', String(sheetId));
+    if (hidden) sheet.setAttribute('state', 'hidden');
     sheet.setAttributeNS(relNs, 'r:id', `rId${ridNumber}`);
     const parent = book.getElementsByTagNameNS(ns, 'sheets')[0];
     if (!parent) throw new Error('Excel 分頁清單不存在');
@@ -103,6 +95,69 @@ export async function updateWorkbook(buffer, data) {
     content.setAttribute('ContentType', 'application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml');
     types.documentElement.appendChild(content);
     zip.file(workbookPath, serialize(book)); zip.file(relsPath, serialize(rels)); zip.file(typesPath, serialize(types));
+    // 先佔用新路徑，避免同一次更新新增兩張工作表時重用編號。
+    zip.file(sheetPath, '');
+    return sheetPath;
+  };
+  let strings = [];
+  if (zip.file('xl/sharedStrings.xml')) {
+    strings = Array.from(parse(await read('xl/sharedStrings.xml')).getElementsByTagNameNS('*', 'si'))
+      .map((si) => Array.from(si.getElementsByTagNameNS('*', 't')).map((t) => t.textContent).join(''));
+  }
+  const state = new Map();
+  const stateSheet = sheets().find((s) => s.getAttribute('name') === stateName);
+  let statePath;
+  if (stateSheet) {
+    statePath = pathFor(stateSheet);
+    const doc = parse(await read(statePath));
+    const value = (c) => {
+      const raw = c?.getElementsByTagNameNS('*', 'v')[0]?.textContent;
+      if (c?.getAttribute('t') === 's') return strings[Number(raw)];
+      if (c?.getAttribute('t') === 'inlineStr') return Array.from(c.getElementsByTagNameNS('*', 't')).map((x) => x.textContent).join('');
+      return raw;
+    };
+    const rows = Array.from(doc.getElementsByTagNameNS('*', 'row'));
+    for (const row of rows) {
+      const cells = Array.from(row.getElementsByTagNameNS('*', 'c'));
+      if (!cells.length) continue;
+      const rowNo = row.getAttribute('r');
+      const key = value(cells.find((c) => c.getAttribute('r') === 'A' + rowNo));
+      const timestamp = value(cells.find((c) => c.getAttribute('r') === 'B' + rowNo));
+      if (!key && !timestamp) continue;
+      if (rowNo === '1' && key === 'LINE_GROUP_BUY_STATE' && timestamp === '1') continue;
+      if (!sheetPattern.test(key || '') || !Number.isSafeInteger(Number(timestamp)) || Number(timestamp) <= 0 || state.has(key)) throw new Error('團購時間紀錄不正確');
+      state.set(key, Number(timestamp));
+    }
+    const first = rows.find((r) => r.getAttribute('r') === '1');
+    if (!first || value(first.getElementsByTagNameNS('*', 'c')[0]) !== 'LINE_GROUP_BUY_STATE') throw new Error('團購時間紀錄不正確');
+  }
+  const existing = sheets().find((s) => s.getAttribute('name') === date);
+  let sheetPath;
+  if (existing) {
+    sheetPath = pathFor(existing);
+    const oldSheet = await read(sheetPath);
+    const stamp = oldSheet.match(/<!-- LINE_EVENT (\d+) ([a-f0-9]{64}) -->$/);
+    const lastEvent = state.get(date) || (stamp ? Number(stamp[1]) : 0) || data.legacyEventTimestamp;
+    if (!oldSheet.includes(`<!-- ${marker} -->`) && !lastEvent) throw new Error('目標日期分頁已存在且不是程式建立，停止更新');
+    if (lastEvent) {
+      if (!eventTimestamp || eventTimestamp <= lastEvent) throw new Error('接龍重複或已過期');
+    } else if (eventTimestamp) throw new Error('缺少版本紀錄，停止更新');
+    const merged = mergeOrderSheet(oldSheet, strings, data, products);
+    zip.file(sheetPath, merged);
+    if (parse(merged).getElementsByTagNameNS('*', 'f').length) {
+      const ns = 'http://schemas.openxmlformats.org/spreadsheetml/2006/main';
+      let calc = book.getElementsByTagNameNS(ns, 'calcPr')[0];
+      if (!calc) {
+        calc = book.createElementNS(ns, 'calcPr');
+        const following = ['oleSize', 'customWorkbookViews', 'pivotCaches', 'smartTagPr', 'smartTagTypes', 'webPublishing', 'fileRecoveryPr', 'webPublishObjects', 'extLst'];
+        const next = Array.from(book.documentElement.childNodes).find((node) => following.includes(node.localName));
+        book.documentElement.insertBefore(calc, next || null);
+      }
+      calc.setAttribute('fullCalcOnLoad', '1');
+      zip.file(workbookPath, serialize(book));
+    }
+  } else {
+    sheetPath = await addSheet(date);
   }
   const productNames = [...products.keys()];
   const totalCol = productNames.length + 2;
@@ -134,6 +189,16 @@ export async function updateWorkbook(buffer, data) {
   const summaryRow = data.orders.length + 3;
   writeRow(summaryRow, [[1, '小計'], ...totals.map((v, i) => [i + 2, v]), [totalCol, grandTotal]]);
   const xml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><!-- ${marker} --><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData>${rows.join('')}</sheetData></worksheet>`;
-  zip.file(sheetPath, eventTimestamp ? xml + `<!-- LINE_EVENT ${eventTimestamp} ${fingerprint(xml)} -->` : xml);
+  if (!existing) zip.file(sheetPath, eventTimestamp ? xml + `<!-- LINE_EVENT ${eventTimestamp} ${fingerprint(xml)} -->` : xml);
+  if (eventTimestamp) {
+    state.set(date, eventTimestamp);
+    if (!statePath) statePath = await addSheet(stateName, true);
+    const header = '<row r="1"><c r="A1" t="inlineStr"><is><t>LINE_GROUP_BUY_STATE</t></is></c><c r="B1"><v>1</v></c></row>';
+    const stateRows = [...state.entries()].map(([key, timestamp], i) => {
+      const r = i + 2;
+      return `<row r="${r}"><c r="A${r}" t="inlineStr"><is><t>${key}</t></is></c><c r="B${r}"><v>${timestamp}</v></c></row>`;
+    }).join('');
+    zip.file(statePath, `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData>${header}${stateRows}</sheetData></worksheet>`);
+  }
   return zip.generateAsync({ type: 'nodebuffer', compression: 'DEFLATE' });
 }

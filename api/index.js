@@ -1,5 +1,6 @@
 import express from 'express';
 import { handleEvents, printPrompts } from '../app/index.js';
+import { isGroupBuyOnlyEvent } from '../app/app.js';
 import config from '../config/index.js';
 import { validateLineSignature } from '../middleware/index.js';
 import storage from '../storage/index.js';
@@ -36,8 +37,9 @@ app.get('/info', async (req, res) => {
 
 app.post(config.APP_WEBHOOK_PATH, validateLineSignature, async (req, res) => {
   try {
-    await storage.initialize();
-    await handleEvents(req.body.events);
+    const events = Array.isArray(req.body.events) ? req.body.events : [];
+    if (events.some((event) => !isGroupBuyOnlyEvent(event))) await storage.initialize();
+    await handleEvents(events);
     res.sendStatus(200);
   } catch (err) {
     console.error(err.message);

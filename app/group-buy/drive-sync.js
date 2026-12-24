@@ -28,9 +28,12 @@ export function createDriveSyncHandler(deps = {}, production = false) {
     try {
       const accessToken = await refresh({ clientId: process.env.GOOGLE_OAUTH_CLIENT_ID, clientSecret: process.env.GOOGLE_OAUTH_CLIENT_SECRET, refreshToken: process.env.GOOGLE_OAUTH_REFRESH_TOKEN });
       const client = createClient({ accessToken });
-      await update(client, production ? ORIGINAL_FILE_ID : TEST_FILE_ID, async (bytes) => workbook(bytes, {
-        ...await price(bytes, order), eventTimestamp: order.eventTimestamp,
-      }));
+      await update(client, production ? ORIGINAL_FILE_ID : TEST_FILE_ID, async (bytes) => {
+        const priced = await price(bytes, order);
+        // 此日期已確認由 12/23 09:50 的正式重播建立，後續人工儲存移除了舊 XML 註解。
+        const legacyEventTimestamp = production && priced.sheetName === '20261222' ? 1797990213586 : undefined;
+        return workbook(bytes, { ...priced, eventTimestamp: order.eventTimestamp, legacyEventTimestamp });
+      });
       return res.status(200).json({ status: production ? 'updated-original' : 'updated-test-copy' });
     } catch (error) {
       // OAuth 與服務端錯誤可能包含憑證或訂單資料，不記錄原始錯誤。

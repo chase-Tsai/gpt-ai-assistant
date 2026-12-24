@@ -21,7 +21,8 @@ test('依價目表計價並以最新完整清單更新同一分頁', async () =>
   buffer = await updateWorkbook(buffer, newer);
   const result = new ExcelJS.Workbook();
   await result.xlsx.load(buffer);
-  expect(result.getWorksheet('20270103').getCell('C4').value).toBe(180);
+  expect(result.getWorksheet('20270103').getCell('D4').value).toBe(180);
+  expect(result.getWorksheet('20270103').getCell('C4').value).toBe(0);
   expect(result.getWorksheet('歷史').getCell('A1').value.formula).toBe('1+2');
   await expect(priceGroupBuy(buffer, { ...request, text: '1/3團購\n小育：生日蛋糕1' })).rejects.toThrow('規格不唯一');
   await expect(priceGroupBuy(buffer, { ...request, text: '1/3團購\n小育：不存在1' })).rejects.toThrow('價格不存在');

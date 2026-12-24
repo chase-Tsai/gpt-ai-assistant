@@ -2,12 +2,36 @@ import { expect, jest, test } from '@jest/globals';
 import axios from 'axios';
 import parseGroupBuy from '../app/group-buy/parse.js';
 import groupBuyHandler from '../app/handlers/group-buy.js';
+import handleEvents from '../app/app.js';
+import { isGroupBuyOnlyEvent } from '../app/app.js';
 
 test('辨識完整接龍並保留商品數量', () => {
   const result = parseGroupBuy('12/17麵包車（預定）\n小育：司康1、波羅1、無花果乳酪1\n惠朱:司康1、無花果乳酪1 肉鬆貝貝1\n小傑：司康2');
   expect(result.errors).toEqual([]);
   expect(result.orders).toHaveLength(3);
   expect(result.orders[1].items[2]).toEqual({ product: '肉鬆貝貝', quantity: 1 });
+});
+
+test('團購專用群組普通聊天及手動 AI 指令皆被忽略', async () => {
+  const previous = { ...process.env };
+  const request = jest.spyOn(axios, 'post');
+  try {
+    process.env.GROUP_BUY_ONLY = 'true';
+    process.env.GROUP_BUY_ENABLED = 'true';
+    process.env.GROUP_BUY_GROUP_ID = 'group-a';
+    const event = (text) => ({
+      type: 'message', replyToken: 'test-only', timestamp: Date.now(),
+      source: { type: 'group', groupId: 'group-a', userId: 'test-user' },
+      message: { type: 'text', text },
+    });
+    expect(isGroupBuyOnlyEvent(event('聊天'))).toBe(true);
+    expect(isGroupBuyOnlyEvent({ source: { type: 'group', groupId: 'other' } })).toBe(false);
+    expect(await handleEvents([event('聊天'), event('請問你好'), event('開啟自動回覆')])).toEqual([]);
+    expect(request).not.toHaveBeenCalled();
+  } finally {
+    process.env = previous;
+    request.mockRestore();
+  }
 });
 
 test('僅向指定 Make 觸發器送出完整清單並回報處理狀態', async () => {
